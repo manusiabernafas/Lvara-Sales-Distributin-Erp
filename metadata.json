@@ -1,0 +1,6 @@
+{
+  "name": "LvaraS&D",
+  "description": "Aplikasi web ERP Sales & Distribution (PWA) offline-first dengan analitik distribusi, AI order parser, dan export Excel/PDF berkop surat kustom.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

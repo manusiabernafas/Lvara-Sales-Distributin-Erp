@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-hero-grid: #F7F9F7;
+    --bg-section-forest: #15803D;
+    --bg-card-sage: #ECFDF3;
+    --accent-leaf: #86EFAC;
+    --pixel-outline-pine: #052E16;
+    --ink-primary: #0F1F15;
+    --ink-secondary: #475A4E;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: #F7F9F7;
+    color: #0F1F15;
+  }
+
+  body {
+    font-family: var(--font-jakarta), "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #F7F9F7;
+    color: #0F1F15;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-pixel {
+  font-family: var(--font-pixelify), "Pixelify Sans", monospace;
+}
+
+.font-sans-ui {
+  font-family: var(--font-jakarta), "Plus Jakarta Sans", sans-serif;
+}
+
+.bg-hero-grid {
+  background-color: #F7F9F7;
+  background-image:
+    linear-gradient(to right, rgba(20, 40, 29, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 40, 29, 0.04) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.pixel-art {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

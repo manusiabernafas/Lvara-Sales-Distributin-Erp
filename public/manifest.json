@@ -1,0 +1,39 @@
+{
+  "id": "/",
+  "name": "LvaraS&D — ERP Sales & Distribution",
+  "short_name": "LvaraS&D",
+  "description": "Aplikasi web ERP Sales & Distribution offline-first dengan analitik distribusi, AI order parser, dan export Excel/PDF berkop surat kustom.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#15803D",
+  "background_color": "#F7F9F7",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
