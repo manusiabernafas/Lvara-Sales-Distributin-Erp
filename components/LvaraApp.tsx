@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   CheckCircle2,
+  Database,
   FileSpreadsheet,
   FileText,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ import LoginModal from '@/components/LoginModal';
 import OutletsView from '@/components/OutletsView';
 import SalesOrdersView from '@/components/SalesOrdersView';
 import SuperAdminView from '@/components/SuperAdminView';
+import TampilanAsset from '@/components/TampilanAsset';
 import TopNavbar from '@/components/TopNavbar';
 import { useOnlineStatus, usePWAInstall } from '@/hooks/use-pwa';
 import { exportReportsToExcel, exportReportsToPDF } from '@/lib/export-reports';
@@ -36,6 +38,7 @@ import type {
   OrderStatus,
   ParsedOrderDraft,
   SalesOrder,
+  SqliteStats,
   TargetConfig,
   UserAccount,
   UserRole,
@@ -72,6 +75,7 @@ export default function LvaraApp() {
   const [users, setUsers] = useState<UserAccount[]>(INITIAL_USERS);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOGS);
   const [currentUserId, setCurrentUserId] = useState<string>(INITIAL_USERS[0].id);
+  const [sqliteStats, setSqliteStats] = useState<SqliteStats | null>(null);
 
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
@@ -79,10 +83,46 @@ export default function LvaraApp() {
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
-  // Hydrate from localStorage on mount cleanly without SSR mismatch
+  const syncToSqlite = async (payload: Record<string, unknown>) => {
+    try {
+      const res = await fetch('/api/erp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.sqliteStats) {
+          setSqliteStats(data.sqliteStats as SqliteStats);
+        }
+      }
+    } catch {
+      // Offline mode: localStorage already caches changes cleanly
+    }
+  };
+
+  // Hydrate from SQLite when online, falling back seamlessly to localStorage
   useEffect(() => {
     let cancelled = false;
-    Promise.resolve().then(() => {
+    const initLoad = async () => {
+      try {
+        const res = await fetch('/api/erp', { cache: 'no-store' });
+        if (res.ok && !cancelled) {
+          const dbData = await res.json();
+          if (Array.isArray(dbData.orders)) setOrders(dbData.orders);
+          if (Array.isArray(dbData.customers)) setCustomers(dbData.customers);
+          if (dbData.kop) setKop(dbData.kop);
+          if (dbData.targets) setTargets(dbData.targets);
+          if (Array.isArray(dbData.users)) setUsers(dbData.users);
+          if (Array.isArray(dbData.auditLogs)) setAuditLogs(dbData.auditLogs);
+          if (dbData.sqliteStats) setSqliteStats(dbData.sqliteStats as SqliteStats);
+          setCurrentUserId(readStored(STORAGE_KEYS.currentUserId, INITIAL_USERS[0].id));
+          setHydrated(true);
+          return;
+        }
+      } catch {
+        // Fallback to localStorage below
+      }
       if (cancelled) return;
       setOrders(readStored(STORAGE_KEYS.orders, INITIAL_ORDERS));
       setCustomers(readStored(STORAGE_KEYS.customers, INITIAL_CUSTOMERS));
@@ -92,13 +132,14 @@ export default function LvaraApp() {
       setAuditLogs(readStored(STORAGE_KEYS.audit, INITIAL_AUDIT_LOGS));
       setCurrentUserId(readStored(STORAGE_KEYS.currentUserId, INITIAL_USERS[0].id));
       setHydrated(true);
-    });
+    };
+    initLoad();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Persist states automatically
+  // Persist states automatically to localStorage as offline-first cache
   useEffect(() => {
     if (!hydrated) return;
     try {
@@ -172,20 +213,20 @@ export default function LvaraApp() {
     setTimeout(() => setToastMsg(''), 3600);
   };
 
-  const appendAudit = (
+  const makeAuditEntry = (
     action: string,
     target: string,
     detail: string,
     actor: UserAccount = currentUser,
-  ) => {
+  ): AuditLogEntry => {
     const now = new Date();
     const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
       now.getDate(),
     ).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes(),
     ).padStart(2, '0')}`;
-    const entry: AuditLogEntry = {
-      id: `aud-${Date.now()}`,
+    return {
+      id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       timestamp: stamp,
       actorName: actor.name,
       actorEmail: actor.email,
@@ -194,7 +235,21 @@ export default function LvaraApp() {
       target,
       detail,
     };
+  };
+
+  const appendAudit = (
+    action: string,
+    target: string,
+    detail: string,
+    syncStandalone = false,
+    actor: UserAccount = currentUser,
+  ): AuditLogEntry => {
+    const entry = makeAuditEntry(action, target, detail, actor);
     setAuditLogs((prev) => [entry, ...prev]);
+    if (syncStandalone) {
+      void syncToSqlite({ action: 'append_audit', audit: entry });
+    }
+    return entry;
   };
 
   const handleQuickRoleSwitch = () => {
@@ -225,12 +280,13 @@ export default function LvaraApp() {
       doNumber,
     };
     setOrders((prev) => [newOrder, ...prev]);
-    appendAudit(
+    const audit = appendAudit(
       'Buat Sales Order',
       soNumber,
       `Order baru untuk ${newOrder.customerName} senilai ${formatRupiah(newOrder.total)}.`,
     );
-    showToast(`Sales Order ${soNumber} berhasil disimpan.`);
+    void syncToSqlite({ action: 'create_order', order: newOrder, audit });
+    showToast(`Sales Order ${soNumber} berhasil disimpan ke SQLite.`);
   };
 
   const handleSaveAIDraftOrder = (draft: ParsedOrderDraft) => {
@@ -254,6 +310,7 @@ export default function LvaraApp() {
         active: true,
       };
       setCustomers((prev) => [newCust, ...prev]);
+      void syncToSqlite({ action: 'create_customer', customer: newCust });
       customerId = newCust.id;
     }
 
@@ -289,32 +346,44 @@ export default function LvaraApp() {
       return;
     }
 
-    let targetSo = '';
+    const existing = orders.find((o) => o.id === orderId);
+    const today = getTodayISO();
+    const deliveredDate = nextStatus === 'Terkirim / Lunas' ? today : existing?.deliveredDate;
+    const onTime =
+      nextStatus === 'Terkirim / Lunas'
+        ? today <= (existing?.dueDate ?? today)
+        : existing?.onTime;
+
     setOrders((prev) =>
       prev.map((ord) => {
         if (ord.id !== orderId) return ord;
-        targetSo = ord.soNumber;
-        const today = getTodayISO();
         return {
           ...ord,
           status: nextStatus,
-          deliveredDate: nextStatus === 'Terkirim / Lunas' ? today : ord.deliveredDate,
-          onTime:
-            nextStatus === 'Terkirim / Lunas'
-              ? today <= ord.dueDate
-              : ord.onTime,
+          deliveredDate,
+          onTime,
           returnReason: reason ?? ord.returnReason,
         };
       }),
     );
 
-    appendAudit(
+    const targetSo = existing?.soNumber || orderId;
+    const audit = appendAudit(
       nextStatus === 'Retur / Batal' ? 'Persetujuan Retur' : 'Update Status Pengiriman',
-      targetSo || orderId,
+      targetSo,
       reason
         ? `Status diubah menjadi ${nextStatus}. Alasan: ${reason}`
         : `Status pengiriman diperbarui menjadi ${nextStatus}.`,
     );
+    void syncToSqlite({
+      action: 'update_order_status',
+      orderId,
+      status: nextStatus,
+      deliveredDate,
+      onTime,
+      reason,
+      audit,
+    });
     showToast(`Status ${targetSo} diperbarui menjadi ${nextStatus}.`);
   };
 
@@ -323,11 +392,12 @@ export default function LvaraApp() {
     const found = orders.find((o) => o.id === orderId);
     setOrders((prev) => prev.filter((o) => o.id !== orderId));
     if (found) {
-      appendAudit(
+      const audit = appendAudit(
         'Hapus Sales Order',
         found.soNumber,
         `Menghapus order ${found.customerName} (${formatRupiah(found.total)}).`,
       );
+      void syncToSqlite({ action: 'delete_order', orderId, audit });
       showToast(`Sales Order ${found.soNumber} dihapus.`);
     }
   };
@@ -340,11 +410,12 @@ export default function LvaraApp() {
       code: `OUT-${codePrefix}-${String(customers.length + 1).padStart(3, '0')}`,
     };
     setCustomers((prev) => [newCust, ...prev]);
-    appendAudit(
+    const audit = appendAudit(
       'Tambah Outlet',
       newCust.code,
       `Menambahkan outlet baru ${newCust.name} (${newCust.city}, ${newCust.region}).`,
     );
+    void syncToSqlite({ action: 'create_customer', customer: newCust, audit });
     showToast(`Outlet ${newCust.name} berhasil ditambahkan.`);
   };
 
@@ -353,7 +424,8 @@ export default function LvaraApp() {
     const found = customers.find((c) => c.id === id);
     setCustomers((prev) => prev.filter((c) => c.id !== id));
     if (found) {
-      appendAudit('Hapus Outlet', found.code, `Menghapus outlet ${found.name}.`);
+      const audit = appendAudit('Hapus Outlet', found.code, `Menghapus outlet ${found.name}.`);
+      void syncToSqlite({ action: 'delete_customer', customerId: id, audit });
       showToast(`Outlet ${found.name} dihapus.`);
     }
   };
@@ -361,52 +433,68 @@ export default function LvaraApp() {
   const handleSaveKop = (nextKop: KopSuratConfig) => {
     if (currentUser.role !== 'super_admin') return;
     setKop(nextKop);
-    appendAudit(
+    const audit = appendAudit(
       'Perbarui Kop & Logo',
       'KopSuratConfig',
       `Memperbarui kop laporan untuk ${nextKop.companyName}.`,
     );
+    void syncToSqlite({ action: 'save_kop', kop: nextKop, audit });
   };
 
   const handleResetKop = () => {
     if (currentUser.role !== 'super_admin') return;
     setKop(INITIAL_KOP_CONFIG);
-    appendAudit('Reset Kop Laporan', 'KopSuratConfig', 'Mengembalikan kop ke pengaturan awal.');
+    const audit = appendAudit(
+      'Reset Kop Laporan',
+      'KopSuratConfig',
+      'Mengembalikan kop ke pengaturan awal.',
+    );
+    void syncToSqlite({ action: 'save_kop', kop: INITIAL_KOP_CONFIG, audit });
     showToast('Kop & Logo dikembalikan ke default.');
   };
 
   const handleSaveTargets = (nextTargets: TargetConfig) => {
     if (currentUser.role !== 'super_admin') return;
     setTargets(nextTargets);
-    appendAudit(
+    const audit = appendAudit(
       'Perbarui Target & Diskon',
       'TargetConfig',
       `Target bulanan ${formatRupiah(nextTargets.monthlyTarget)}, maks diskon Admin ${
         nextTargets.maxAdminDiscountPercent
       }%.`,
     );
+    void syncToSqlite({ action: 'save_targets', targets: nextTargets, audit });
   };
 
   const handleAddUser = (u: Omit<UserAccount, 'id'>) => {
     if (currentUser.role !== 'super_admin') return;
     const created: UserAccount = { ...u, id: `usr-${Date.now()}` };
     setUsers((prev) => [...prev, created]);
-    appendAudit('Tambah Pengguna', created.email, `Menambahkan ${created.name} (${created.role}).`);
+    const audit = appendAudit(
+      'Tambah Pengguna',
+      created.email,
+      `Menambahkan ${created.name} (${created.role}).`,
+    );
+    void syncToSqlite({ action: 'create_user', user: created, audit });
     showToast(`Akun ${created.name} ditambahkan.`);
   };
 
   const handleToggleUserActive = (userId: string) => {
     if (currentUser.role !== 'super_admin') return;
+    const existing = users.find((u) => u.id === userId);
+    const nextActive = existing ? !existing.active : true;
     setUsers((prev) =>
       prev.map((u) => (u.id === userId ? { ...u, active: !u.active } : u)),
     );
-    appendAudit('Ubah Status Akun', userId, 'Mengubah status aktif pengguna.');
+    const audit = appendAudit('Ubah Status Akun', userId, 'Mengubah status aktif pengguna.');
+    void syncToSqlite({ action: 'toggle_user_active', userId, active: nextActive, audit });
   };
 
   const handleChangeUserRole = (userId: string, role: UserRole) => {
     if (currentUser.role !== 'super_admin') return;
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
-    appendAudit('Ubah Role Pengguna', userId, `Mengubah role menjadi ${role}.`);
+    const audit = appendAudit('Ubah Role Pengguna', userId, `Mengubah role menjadi ${role}.`);
+    void syncToSqlite({ action: 'change_user_role', userId, role, audit });
   };
 
   const handleResetDemoData = () => {
@@ -419,7 +507,8 @@ export default function LvaraApp() {
     setAuditLogs(INITIAL_AUDIT_LOGS);
     setCurrentUserId(INITIAL_USERS[1].id);
     Object.values(STORAGE_KEYS).forEach((k) => window.localStorage.removeItem(k));
-    showToast('Seluruh data demo berhasil direset ke kondisi awal.');
+    void syncToSqlite({ action: 'reset_demo' });
+    showToast('Seluruh data demo SQLite & lokal berhasil direset.');
   };
 
   const handleExportExcel = () => {
@@ -431,7 +520,7 @@ export default function LvaraApp() {
       auditLogs,
       currentUser,
     });
-    appendAudit('Export Excel', filename, 'Mengunduh laporan Sales & Distribution (.xlsx).');
+    appendAudit('Export Excel', filename, 'Mengunduh laporan Sales & Distribution (.xlsx).', true);
     showToast(`Berhasil mengunduh ${filename}`);
   };
 
@@ -444,7 +533,7 @@ export default function LvaraApp() {
       auditLogs,
       currentUser,
     });
-    appendAudit('Export PDF', filename, 'Mengunduh laporan resmi berkop surat (.pdf).');
+    appendAudit('Export PDF', filename, 'Mengunduh laporan resmi berkop surat (.pdf).', true);
     showToast(`Berhasil mengunduh ${filename}`);
   };
 
@@ -507,8 +596,8 @@ export default function LvaraApp() {
                         Ringkasan Operasional Hari Ini
                       </h2>
                       <p className="text-xs sm:text-sm text-[#475A4E]">
-                        Data tersimpan otomatis di perangkat (offline-first) atas nama{' '}
-                        <strong className="text-[#0F1F15]">{kop.companyName}</strong>.
+                        Tersinkron ke SQLite (<code className="text-[#15803D]">data/lvarasnd.db</code>) &amp;
+                        cache offline atas nama <strong className="text-[#0F1F15]">{kop.companyName}</strong>.
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -628,6 +717,8 @@ export default function LvaraApp() {
               />
             )}
 
+            {activeTab === 'aset' && <TampilanAsset sqliteStats={sqliteStats} />}
+
             {activeTab === 'pengaturan' && (
               <SuperAdminView
                 currentUser={currentUser}
@@ -651,11 +742,24 @@ export default function LvaraApp() {
 
       <footer className="border-t border-[#052E16]/12 bg-white py-5 mt-8">
         <div className="mx-auto max-w-[1280px] px-4 md:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#475A4E]">
-          <div>
-            <span className="font-pixel text-sm font-bold text-[#052E16]">LvaraS&amp;D</span>{' '}
-            <span>· ERP Sales &amp; Distribution Offline-First PWA</span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-pixel text-sm font-bold text-[#052E16]">LvaraS&amp;D</span>
+            <span>· ERP Sales &amp; Distribution PWA + SQLite</span>
+            {sqliteStats && (
+              <span className="inline-flex items-center gap-1 text-[#15803D] font-semibold">
+                <Database className="w-3.5 h-3.5" />
+                <span>{sqliteStats.dbPath}</span>
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('aset')}
+              className="hover:text-[#15803D] font-medium"
+            >
+              Tampilan Asset (PNG)
+            </button>
             <button
               type="button"
               onClick={() => setActiveTab('kop')}

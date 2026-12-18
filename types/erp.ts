@@ -9,7 +9,26 @@ export type OrderStatus =
   | 'Terkirim / Lunas'
   | 'Retur / Batal';
 
-export type NavTab = 'beranda' | 'orders' | 'outlets' | 'analitik' | 'kop' | 'pengaturan';
+export type NavTab =
+  | 'beranda'
+  | 'orders'
+  | 'outlets'
+  | 'analitik'
+  | 'kop'
+  | 'aset'
+  | 'pengaturan';
+
+export interface SqliteStats {
+  engine: string;
+  dbPath: string;
+  counts: {
+    orders: number;
+    customers: number;
+    products: number;
+    users: number;
+    auditLogs: number;
+  };
+}
 
 export interface UserAccount {
   id: string;

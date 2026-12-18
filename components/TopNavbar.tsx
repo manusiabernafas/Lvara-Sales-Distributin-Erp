@@ -34,6 +34,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; superOnly?: boolean }> = [
   { id: 'outlets', label: 'Outlet' },
   { id: 'analitik', label: 'Analitik' },
   { id: 'kop', label: 'Kop & Logo' },
+  { id: 'aset', label: 'Tampilan Asset' },
   { id: 'pengaturan', label: 'Pengaturan & Audit', superOnly: true },
 ];
 
